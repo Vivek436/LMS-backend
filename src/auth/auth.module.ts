@@ -7,7 +7,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { Student, StudentSchema } from '../students/entities/student.entity';
-
+ 
 @Module({
     imports: [
         PassportModule.register({ defaultStrategy: 'jwt' }),
