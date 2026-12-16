@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { PaymentsService } from '../../payments/payments.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Course } from '../../courses/entities/course.entity';
@@ -9,6 +10,7 @@ import {
   AuthUser,
   canManageCourse,
   canReadEnrollment,
+  EnrollmentSource,
   enrollmentGrantsAccess,
   idOf,
   isAdmin,
@@ -26,6 +28,7 @@ export class AccessService {
     @InjectModel(Section.name) private readonly sectionModel: Model<Section>,
     @InjectModel(Lesson.name) private readonly lessonModel: Model<Lesson>,
     @InjectModel(Enrollment.name) private readonly enrollmentModel: Model<Enrollment>,
+    @Optional() private readonly payments?: PaymentsService,
   ) {}
 
   private static validId(id: any): boolean {
@@ -92,11 +95,24 @@ export class AccessService {
     if (canManageCourse(user, course)) return true;
     if (user.role !== 'student') return false;
 
-    const enrollment = await this.enrollmentModel
-      .findOne({ studentId: user._id, courseId: course._id })
-      .select('status paymentStatus source')
-      .lean();
-    return enrollmentGrantsAccess(enrollment as any, course);
+    const load = () =>
+      this.enrollmentModel
+        .findOne({ studentId: user._id, courseId: course._id })
+        .select('status paymentStatus source')
+        .lean();
+
+    let enrollment: any = await load();
+    if (enrollmentGrantsAccess(enrollment, course)) return true;
+
+    // Paid on Stripe but not recorded yet (success page never confirmed it)? Check and retry once.
+    if (enrollment && enrollment.source === EnrollmentSource.CHECKOUT && enrollment.paymentStatus !== 'paid' && this.payments) {
+      const confirmed = await this.payments.syncPendingCheckouts(user._id, course._id).catch(() => 0);
+      if (confirmed > 0) {
+        enrollment = await load();
+        return enrollmentGrantsAccess(enrollment, course);
+      }
+    }
+    return false;
   }
 
   // ── Enrollments ───────────────────────────────────────────
