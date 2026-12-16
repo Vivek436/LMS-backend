@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Lesson } from './entities/lesson.entity';
 import { CreateLessonDto, UpdateLessonDto } from './dto/lesson.dto';
+import { computeCourseProgress, idForms } from '../common/progress/course-progress';
 
 @Injectable()
 export class LessonsService {
@@ -30,43 +31,22 @@ export class LessonsService {
         if (!sectionId) return;
         try {
             const db = this.lessonModel.db;
-            const require = (m: string) => eval(`require('${m}')`);
-            const { Types } = require('mongoose');
-            const sectionObjId = new Types.ObjectId(sectionId);
 
             // Find the section to get courseId
-            const section = await db.collection('sections').findOne({ _id: sectionObjId });
+            const section = await db.collection('sections').findOne({ _id: { $in: idForms(sectionId) } });
             if (!section?.courseId) return;
 
-            const courseObjId = section.courseId;
-
-            // Get all sections for this course
-            const sections = await db.collection('sections').find({ courseId: courseObjId }).toArray();
-            const sectionIds = sections.map((s: any) => s._id);
-            if (sectionIds.length === 0) return;
-
-            // Total lessons in the course now
-            const totalLessons = await db.collection('lessons').countDocuments({
-                sectionId: { $in: sectionIds },
-            });
-            if (totalLessons === 0) return;
-
-            // Find all enrollments for this course (active or completed)
+            // Find all enrollments for this course (active or completed).
+            // sections.courseId may be a string while enrollments.courseId is an ObjectId.
             const enrollments = await db.collection('enrollments').find({
-                courseId: courseObjId,
+                courseId: { $in: idForms(section.courseId) },
                 status: { $in: ['active', 'completed'] },
             }).toArray();
 
             for (const enrollment of enrollments) {
                 const enrollmentId = enrollment._id;
-
-                // Count how many lessons this student has completed
-                const completedCount = await db.collection('lessonprogresses').countDocuments({
-                    enrollmentId,
-                    $or: [{ status: 'completed' }, { isCompleted: true }],
-                });
-
-                const percentage = Math.round((completedCount / totalLessons) * 100);
+                const { percent: percentage, completedLessons: completedCount, isComplete } =
+                    await computeCourseProgress(db, section.courseId, enrollmentId);
 
                 const updateFields: any = {
                     progressPercent: percentage,
@@ -74,7 +54,7 @@ export class LessonsService {
                 };
 
                 // If was completed but new lessons bring it below 100% → reopen
-                if (enrollment.status === 'completed' && percentage < 100) {
+                if (enrollment.status === 'completed' && !isComplete) {
                     updateFields.status = 'active';
                     updateFields.completedAt = null;
                 }
