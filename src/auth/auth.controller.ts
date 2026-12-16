@@ -11,7 +11,7 @@ import {
 } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
+import { Roles } from '../common/decorators/roles.decorator'; 
 
 @ApiTags('Authentication')
 @Controller('auth')
