@@ -16,7 +16,7 @@ describe('token.util', () => {
     expect(a.hash).not.toContain(a.token);
     expect(a.expiresAt.getTime()).toBe(1000);
   });
-
+ 
   it('matches a token against its hash only', () => {
     const { token, hash } = createOneTimeToken(1000);
     expect(tokenMatches(token, hash)).toBe(true);
