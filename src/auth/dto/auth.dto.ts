@@ -5,7 +5,7 @@ export class RegisterDto {
     @ApiProperty({ example: 'John' })
     @IsNotEmpty()
     @IsString()
-    firstName: string;
+    firstName: string; 
 
     @ApiProperty({ example: 'Doe' })
     @IsNotEmpty()
