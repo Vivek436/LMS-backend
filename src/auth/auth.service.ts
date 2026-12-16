@@ -15,7 +15,7 @@ import {
 } from './token.util';
 
 const FORGOT_PASSWORD_MESSAGE = 'If an account exists for this email, a reset link has been sent.';
-
+ 
 @Injectable()
 export class AuthService {
     constructor(
