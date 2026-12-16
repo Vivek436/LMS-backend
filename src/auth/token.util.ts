@@ -9,7 +9,7 @@ export function hashToken(token: string): string {
 export function createOneTimeToken(ttlMs: number, now = Date.now()) {
   const token = randomBytes(32).toString('hex');
   return { token, hash: hashToken(token), expiresAt: new Date(now + ttlMs) };
-}
+} 
 
 /** Constant-time compare of a raw token against a stored hash. */
 export function tokenMatches(token: string, storedHash?: string | null): boolean {
