@@ -11,7 +11,7 @@ import { Student, StudentSchema } from '../students/entities/student.entity';
         MongooseModule.forFeature([
             { name: Enrollment.name, schema: EnrollmentSchema },
             { name: Course.name, schema: CourseSchema },
-            { name: Student.name, schema: StudentSchema },
+            { name: Student.name, schema: StudentSchema }, 
         ]),
     ],
     controllers: [PaymentsController],
