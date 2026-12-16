@@ -18,7 +18,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             secretOrKey: configService.get('JWT_SECRET'),
         });
     }
-
+ 
     async validate(payload: any) {
         const { id, iat } = payload;
         const user = await this.studentModel.findById(id);
