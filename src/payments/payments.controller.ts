@@ -1,5 +1,6 @@
-import { Controller, Post, Get, Body, Query, HttpCode, HttpStatus, UseGuards, BadRequestException } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { Controller, Post, Get, Body, Query, HttpCode, HttpStatus, UseGuards, BadRequestException, Req, Headers, RawBodyRequest } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiExcludeEndpoint } from '@nestjs/swagger';
+import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -13,7 +14,7 @@ import { PaymentsService } from './payments.service';
 export class PaymentsController {
     constructor(private readonly paymentsService: PaymentsService) { }
 
-    /** The student always pays for themselves: studentId in the body is ignored. .*/
+    /** The student always pays for themselves: studentId in the body is ignored. */
     @Post('create-checkout-session')
     @UseGuards(RolesGuard)
     @Roles('student')
@@ -36,5 +37,29 @@ export class PaymentsController {
     async getSessionStatus(@Query('session_id') sessionId: string, @CurrentUser() user: any) {
         if (!sessionId) throw new BadRequestException('session_id is required');
         return this.paymentsService.verifyPayment(sessionId, user);
+    }
+
+    /** "I paid but the course is still locked": re-checks the student's pending payments with Stripe. */
+    @Post('sync')
+    @HttpCode(HttpStatus.OK)
+    @UseGuards(RolesGuard)
+    @Roles('student')
+    @ApiOperation({ summary: "Re-check the logged-in student's pending payments with Stripe" })
+    async sync(@Body() body: { courseId?: string }, @CurrentUser() user: any) {
+        const confirmed = await this.paymentsService.syncPendingCheckouts(user._id, body?.courseId);
+        return { confirmed };
+    }
+}
+
+/** Called by Stripe, not by a logged-in user: authenticated by the Stripe signature instead of a JWT. */
+@Controller('payments')
+export class PaymentsWebhookController {
+    constructor(private readonly paymentsService: PaymentsService) { }
+
+    @Post('webhook')
+    @HttpCode(HttpStatus.OK)
+    @ApiExcludeEndpoint()
+    async webhook(@Req() req: RawBodyRequest<Request>, @Headers('stripe-signature') signature: string) {
+        return this.paymentsService.handleWebhook(req.rawBody, signature);
     }
 }
