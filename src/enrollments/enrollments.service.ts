@@ -4,7 +4,9 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from "@nestjs/common";
+import { PaymentsService } from "../payments/payments.service";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -34,6 +36,7 @@ export class EnrollmentsService {
     private readonly studentsService: StudentsService,
     private readonly coursesService: CoursesService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly payments?: PaymentsService,
   ) { }
 
   /**
@@ -194,6 +197,8 @@ export class EnrollmentsService {
     if (studentId) {
       if (!isValid(studentId)) throw new BadRequestException("Invalid studentId");
       filter.studentId = new Types.ObjectId(studentId);
+      // Record any checkout that Stripe says is paid before showing "payment pending"
+      await this.payments?.syncPendingCheckouts(studentId).catch(() => 0);
     }
     if (courseId) {
       if (!isValid(courseId)) throw new BadRequestException("Invalid courseId");
