@@ -4,6 +4,7 @@ import { Model, Types } from 'mongoose';
 import { LessonProgress, LessonProgressStatus } from './entities/lesson-progress.entity';
 import { CreateLessonProgressDto, UpdateLessonProgressDto } from './dto/lesson-progress.dto';
 import { NotificationsService } from '../notifications/notifications.service';
+import { computeCourseProgress } from '../common/progress/course-progress';
 
 @Injectable()
 export class LessonProgressService {
@@ -145,43 +146,25 @@ export class LessonProgressService {
             // Fetch enrollment
             const enrollment = await db.collection('enrollments').findOne({ _id: enrollmentObjId });
 
-            // Count completed lessons for this enrollment
-            const allProgress = await this.lessonProgressModel.find({ enrollmentId });
-            const completed = allProgress.filter((p) => p.status === LessonProgressStatus.COMPLETED || p.isCompleted).length;
+            if (!enrollment?.courseId) return;
 
-            // Always use live lesson count from DB so that new lessons added by instructor
-            // are immediately reflected in the progress percentage
-            let total = 0;
-            if (enrollment?.courseId) {
-                const courseObjId = typeof enrollment.courseId === 'string'
-                    ? new (require('mongoose').Types.ObjectId)(enrollment.courseId)
-                    : enrollment.courseId;
-
-                const sections = await db.collection('sections').find({ courseId: courseObjId }).toArray();
-                const sectionIds = sections.map((s) => s._id);
-                if (sectionIds.length > 0) {
-                    total = await db.collection('lessons').countDocuments({ sectionId: { $in: sectionIds } });
-                }
-            }
-
-            // Fallback only when sections/lessons are missing (shouldn't happen in practice)
-            if (total === 0) {
-                total = allProgress.length;
-            }
-
-            const percentage = total > 0 ? Math.round((completed / total) * 100) : 0;
+            // Live count: completed lessons of this course out of ALL its lessons right now.
+            // (Never falls back to "number of progress records": that made 1 completed
+            // lesson look like 1/1 = 100% when the lesson lookup found nothing.)
+            const { percent: percentage, completedLessons: completed, isComplete } =
+                await computeCourseProgress(db, enrollment.courseId, enrollmentObjId);
 
             const updateFields: any = {
                 progressPercent: percentage,
                 lessonsCompleted: completed,
             };
 
-            if (percentage === 100) {
+            if (isComplete && enrollment.status === 'active') {
                 updateFields.status = 'completed';
                 if (!enrollment?.completedAt) {
                     updateFields.completedAt = new Date();
                 }
-            } else if (percentage < 100 && enrollment?.status === 'completed') {
+            } else if (!isComplete && enrollment?.status === 'completed') {
                 // Instructor added new lessons — reopen the enrollment
                 updateFields.status = 'active';
                 updateFields.completedAt = null;
@@ -193,7 +176,7 @@ export class LessonProgressService {
             );
 
             // First time the course reaches 100% → tell the student (and instructor)
-            if (percentage === 100 && enrollment && enrollment.status !== 'completed') {
+            if (isComplete && enrollment.status === 'active') {
                 const [course, student] = await Promise.all([
                     db.collection('courses').findOne({ _id: enrollment.courseId }, { projection: { title: 1, instructorId: 1 } }),
                     db.collection('students').findOne({ _id: enrollment.studentId }, { projection: { firstName: 1, lastName: 1 } }),
@@ -212,16 +195,22 @@ export class LessonProgressService {
         }
     }
 
+    /** total = lessons in the course (not just the ones the student has opened). */
     async getStats(enrollmentId: string) {
-        const allProgress = await this.lessonProgressModel.find({ enrollmentId });
-        const completed = allProgress.filter((p) => p.status === LessonProgressStatus.COMPLETED).length;
-        const total = allProgress.length;
-        const percentage = total > 0 ? Math.round((completed / total) * 100) : 0;
+        if (!Types.ObjectId.isValid(enrollmentId)) throw new NotFoundException('Enrollment not found');
+        const db = this.lessonProgressModel.db;
+        const enrollment = await db.collection('enrollments').findOne(
+            { _id: new Types.ObjectId(enrollmentId) },
+            { projection: { courseId: 1 } },
+        );
+        if (!enrollment) throw new NotFoundException('Enrollment not found');
 
+        const progress = await computeCourseProgress(db, enrollment.courseId, enrollmentId);
         return {
-            total,
-            completed,
-            percentage,
+            total: progress.totalLessons,
+            completed: progress.completedLessons,
+            percentage: progress.percent,
+            isComplete: progress.isComplete,
         };
     }
 }
