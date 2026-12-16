@@ -8,7 +8,8 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // rawBody: the Stripe webhook needs the exact request bytes to verify its signature
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
   // Serve static files
   app.useStaticAssets(join(__dirname, '..', 'uploads'), {
