@@ -13,7 +13,7 @@ import { PaymentsService } from './payments.service';
 export class PaymentsController {
     constructor(private readonly paymentsService: PaymentsService) { }
 
-    /** The student always pays for themselves: studentId in the body is ignored. */
+    /** The student always pays for themselves: studentId in the body is ignored. .*/
     @Post('create-checkout-session')
     @UseGuards(RolesGuard)
     @Roles('student')
