@@ -39,6 +39,11 @@ export class Enrollment extends Document {
   @Prop()
   paymentReference: string; // Transaction ID
 
+  // Latest Stripe Checkout session started for this enrollment, so the server can
+  // confirm the payment itself even if the browser never reaches the success page.
+  @Prop()
+  checkoutSessionId: string;
+
   @Prop({ type: Number, default: 0, min: 0, max: 100 })
   progressPercent: number; // 0-100
 
