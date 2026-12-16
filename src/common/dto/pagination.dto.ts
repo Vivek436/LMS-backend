@@ -14,7 +14,7 @@ export class PaginationDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(1) 
   @Max(100)
   limit?: number = 10;
 
