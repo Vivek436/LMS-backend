@@ -7,6 +7,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { PaymentsService } from "../payments/payments.service";
+import { computeCourseProgress } from "../common/progress/course-progress";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -275,45 +276,35 @@ export class EnrollmentsService {
     const db = this.enrollmentModel.db;
     for (const enrollment of enrollments) {
       try {
-        const courseId = enrollment.courseId?._id || enrollment.courseId;
+        const courseId = idOf(enrollment.courseId);
         if (!courseId) continue;
 
-        const courseObjId = typeof courseId === 'string'
-          ? new Types.ObjectId(courseId)
-          : courseId;
-
-        const sections = await db.collection('sections').find({ courseId: courseObjId }).toArray();
-        const sectionIds = sections.map((s: any) => s._id);
-        if (sectionIds.length === 0) continue;
-
-        const totalLessons = await db.collection('lessons').countDocuments({
-          sectionId: { $in: sectionIds },
-        });
-        if (totalLessons === 0) continue;
-
-        const enrollmentObjId = typeof enrollment._id === 'string'
-          ? new Types.ObjectId(enrollment._id)
-          : enrollment._id;
-
-        const completedCount = await db.collection('lessonprogresses').countDocuments({
-          enrollmentId: enrollmentObjId,
-          $or: [{ status: 'completed' }, { isCompleted: true }],
-        });
-
-        const percentage = Math.round((completedCount / totalLessons) * 100);
+        const enrollmentObjId = new Types.ObjectId(idOf(enrollment._id)!);
+        const { percent: percentage, completedLessons: completedCount, isComplete } =
+          await computeCourseProgress(db, courseId, enrollmentObjId);
 
         const updateFields: any = {
           progressPercent: percentage,
           lessonsCompleted: completedCount,
         };
 
-        // If previously completed but new lessons brought it below 100%, reopen
-        if (enrollment.status === 'completed' && percentage < 100) {
+        // Marked completed but not every lesson is done (new lessons added, or it was
+        // wrongly completed earlier): reopen, which also hides the certificate
+        if (enrollment.status === 'completed' && !isComplete) {
           updateFields.status = 'active';
           updateFields.completedAt = null;
+          updateFields.certificateUrl = null;
+          updateFields.certificateIssuedAt = null;
           // Patch the in-memory object too so response is fresh
           enrollment.status = 'active';
           enrollment.completedAt = null;
+          enrollment.certificateUrl = null;
+          enrollment.certificateIssuedAt = null;
+          // Undo the "courses completed" count it added
+          await db.collection('students').updateOne(
+            { _id: new Types.ObjectId(idOf(enrollment.studentId)!), totalCoursesCompleted: { $gt: 0 } },
+            { $inc: { totalCoursesCompleted: -1 } },
+          );
         }
 
         // Always patch in-memory progress so the response is up to date
@@ -415,31 +406,14 @@ export class EnrollmentsService {
 
     // Allow progress update even for completed enrollments so that
     // adding new lessons correctly resets progress below 100%
-    const db = this.enrollmentModel.db;
-    const courseId = enrollment.courseId as any;
-    const courseObjId = typeof courseId === 'string'
-      ? new Types.ObjectId(courseId)
-      : courseId;
-
-    // Count total published lessons for this course
-    const sections = await db.collection('sections').find({ courseId: courseObjId }).toArray();
-    const sectionIds = sections.map((s: any) => s._id);
-    const total = sectionIds.length > 0
-      ? await db.collection('lessons').countDocuments({ sectionId: { $in: sectionIds } })
-      : 0;
-
-    // Count completed lessons for this enrollment
-    const completedCount = await db.collection('lessonprogresses').countDocuments({
-      enrollmentId: new Types.ObjectId(id),
-      $or: [{ status: 'completed' }, { isCompleted: true }],
-    });
-
-    const percentage = total > 0 ? Math.round((completedCount / total) * 100) : 0;
+    // courseId is populated here: idOf() takes the id out of the document
+    const { percent: percentage, completedLessons: completedCount, isComplete } =
+      await computeCourseProgress(this.enrollmentModel.db, idOf(enrollment.courseId), id);
 
     enrollment.progressPercent = percentage;
     enrollment.lessonsCompleted = completedCount;
 
-    if (percentage === 100 && enrollment.status === EnrollmentStatus.ACTIVE) {
+    if (isComplete && enrollment.status === EnrollmentStatus.ACTIVE) {
       enrollment.status = EnrollmentStatus.COMPLETED;
       enrollment.completedAt = new Date();
       const studentRef: any = enrollment.studentId;
@@ -452,10 +426,12 @@ export class EnrollmentsService {
         studentName: studentRef?.firstName ? `${studentRef.firstName} ${studentRef.lastName}` : undefined,
         courseTitle: course?.title || "your course",
       });
-    } else if (percentage < 100 && enrollment.status === EnrollmentStatus.COMPLETED) {
-      // Instructor added new lessons — reopen the enrollment
+    } else if (!isComplete && enrollment.status === EnrollmentStatus.COMPLETED) {
+      // Instructor added new lessons (or it was wrongly completed) — reopen the enrollment
       enrollment.status = EnrollmentStatus.ACTIVE;
       enrollment.completedAt = null;
+      enrollment.certificateUrl = null;
+      enrollment.certificateIssuedAt = null;
     }
 
     return enrollment.save();
@@ -660,9 +636,11 @@ export class EnrollmentsService {
   async issueCertificate(id: string): Promise<Enrollment> {
     const enrollment = await this.findOne(id);
 
-    if (enrollment.status !== EnrollmentStatus.COMPLETED) {
+    // Check the live lesson count too, not only the stored status
+    const progress = await computeCourseProgress(this.enrollmentModel.db, idOf(enrollment.courseId), id);
+    if (enrollment.status !== EnrollmentStatus.COMPLETED || !progress.isComplete) {
       throw new BadRequestException(
-        "The certificate is available once you complete every lesson",
+        `The certificate is available once you complete every lesson (${progress.completedLessons}/${progress.totalLessons} done)`,
       );
     }
 
